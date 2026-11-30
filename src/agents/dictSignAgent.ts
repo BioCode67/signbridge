@@ -573,7 +573,7 @@ export class DictSignAgent implements SignAgent {
         const last = chunks[chunks.length - 1]
         // 부정(아니다·못하다)은 바로 앞 말에 붙여 함께 옮긴다. 따로 떠돌면
         // "사용 하다 아니다"가 "아니다 사용 하다"로 바뀌어 무엇을 부정하는지 흐려진다.
-        if (last && (chunkIds[i - 1] === id || /^(아니다|못하다)/.test(gloss[i]))) last.glosses.push(gloss[i])
+        if (last && (chunkIds[i - 1] === id || /^(아니다|못하다|하지마)/.test(gloss[i]))) last.glosses.push(gloss[i])
         else chunks.push({ glosses: [gloss[i]], bias: 0.5, at: chunks.length })
       }
       for (const c of chunks) {
@@ -585,7 +585,12 @@ export class DictSignAgent implements SignAgent {
           .find((v) => v !== undefined)
         if (known !== undefined) c.bias = known
       }
-      chunks.sort((a, b) => a.bias - b.bias || a.at - b.at)
+      // 부정·금지가 문장 **중간**에 있으면 어순을 건드리지 않는다. "엘리베이터를 타지 말고
+      // 계단으로 대피하세요"를 옮기면 `계단 대피 타다 하지마`가 되어 "계단으로 대피하지 마"로
+      // 읽힌다(2026-11-30 실측). 목숨이 걸린 문장은 덜 자연스러워도 한국어 순서가 안전하다.
+      const NEG_RE = /^(아니다|못하다|하지마)/
+      const midNeg = chunks.some((c, i) => i < chunks.length - 1 && c.glosses.some((g) => NEG_RE.test(g)))
+      if (!midNeg) chunks.sort((a, b) => a.bias - b.bias || a.at - b.at)
       const reordered = chunks.flatMap((c) => c.glosses)
       gloss.length = 0
       for (const g of reordered) if (gloss[gloss.length - 1] !== g) gloss.push(g)

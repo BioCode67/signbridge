@@ -134,6 +134,8 @@ const DAYPART: readonly string[] = [
 // 동작 사전에 숫자 수어(공~구·십·백·천·만·점)가 있으므로 한국식 수 읽기로 변환한다.
 //   342   → 삼 백 사 십 이       4.0 → 사 점 영
 //   032-… → 공 삼 이 …(자릿수 읽기 — 전화번호는 자리값으로 읽지 않는다)
+// 동작 사전에 전용 동작이 있는 긴급·공공 번호(check_app_glosses가 실존을 확인한다)
+export const EMERGENCY_NUMBERS = new Set(['112', '119', '110', '120', '129', '1339'])
 const DIGIT_GLOSS = ['영', '일', '이', '삼', '사', '오', '육', '칠', '팔', '구']
 const PLACE_GLOSS = ['', '십', '백', '천', '만']
 
@@ -442,6 +444,18 @@ export class DictSignAgent implements SignAgent {
         continue
       }
       if (m[14]) {
+        // **긴급·공공 번호는 수가 아니라 이름이다**(2026-11-30 실측). "119에 신고하세요"가
+        // `백 십 구`로 나가고 있었다 — 농인에게 '백십구'는 전화번호로 읽히지 않는다.
+        // 동작 사전에 `119`·`112` 같은 전용 동작이 있으니 그것으로 낸다. 다만
+        // "확진자 112명"의 112는 수다 — 앞뒤가 전화·신고 맥락일 때만 번호로 본다.
+        const next = matches[mi + 1]?.[15] ?? ''
+        const prev = matches[mi - 1]?.[15] ?? ''
+        const callCtx = /^(에|으로|로|번|에서|에게|신고|전화|연락)/.test(next) || /(신고|전화|연락|긴급)/.test(prev)
+        if (EMERGENCY_NUMBERS.has(m[14]) && callCtx) {
+          pushGroup([m[14]])
+          afterNumber = false
+          continue
+        }
         pushGroup(numberGlosses(m[14]))
         afterNumber = true
         continue

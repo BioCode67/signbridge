@@ -477,6 +477,10 @@ export class DictSignAgent implements SignAgent {
         // 한 글자 낱말도 사전에 있으면 살린다 — 밥·물·손·돈처럼 생활에서 가장 자주
         // 쓰는 말이 하필 한 글자다. 사전에는 사람이 확인한 낱말만 1글자 키로
         // 들어 있어(ONE_CHAR_NOUNS), 지문자 자모가 끌려 나오지 않는다.
+        // 숫자 뒤가 아닌 홀로 쓴 `시`는 시각이 아니라 '~할 때'다 — "화재 시 119로"가
+        // 시각 단위 `시`로 나가고 있었다(2026-11-30 실측). 숫자 뒤의 `시`는 위 단위
+        // 분기에서 이미 처리되므로 여기까지 오는 `시`는 '때'로 본다.
+        if (raw === '시' && table['때']?.length) { push(table['때'][0]); continue }
         const single = table[raw]
         if (single?.length) push(single[0])
         continue

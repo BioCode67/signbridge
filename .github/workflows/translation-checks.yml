@@ -1,0 +1,32 @@
+# 번역 안전 검사 — 사전·번역기·행동요령을 건드린 PR마다 자동으로 돈다.
+# 이 앱의 실패는 "화면은 정상인데 뜻이 뒤집힌" 모양이라 눈으로는 못 잡는다(CLAUDE.md).
+name: translation-checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 오역 회귀 사례
+        run: node --experimental-strip-types --import ./scripts/ts-register.mjs scripts/check_translation_cases.mjs
+      - name: 부정 뒤집힘(없는 부정·잃은 부정)
+        run: node --experimental-strip-types --import ./scripts/ts-register.mjs scripts/check_negation.mjs
+      - name: 번역 글로스가 실제로 재생되는가
+        run: node --experimental-strip-types --import ./scripts/ts-register.mjs scripts/check_silent_skip.mjs
+      - name: 행동요령은 사전으로
+        run: node --experimental-strip-types --import ./scripts/ts-register.mjs scripts/check_guide_domain.mjs
+      - name: 길찾기 거리·방위
+        run: node --experimental-strip-types --import ./scripts/ts-register.mjs scripts/check_nearby.mjs
+      - name: 의도 판정
+        run: node --experimental-strip-types --import ./scripts/ts-register.mjs scripts/check_intent.mjs
+      - name: 조사·어미·제외어 규칙 파이썬==브라우저
+        run: python3 ml/tools/check_rule_parity.py

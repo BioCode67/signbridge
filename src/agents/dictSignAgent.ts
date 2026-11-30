@@ -290,11 +290,15 @@ export class DictSignAgent implements SignAgent {
     // 뜻이 사라진다). 그래서 낱말마다 덩어리 번호를 매겨 두고, 덩어리 단위로만 옮긴다.
     const chunkIds: number[] = []
     let nextChunk = 0
+    // 앞에 오는 부정(안·못)은 **뒤 낱말 다음**에 놓는다. 한국어는 "안 먹었어요"지만
+    // 수어는 "먹다 아니다"다. 미뤄 두었다가 다음 낱말을 넣은 직후 같은 덩어리로 붙인다.
+    let preNeg: string | null = null
     const pushAs = (g: string, chunk: number) => {
       // 같은 글로스가 연달아 나오면 한 번만 — 수어에서 반복은 다른 의미가 된다.
       if (gloss[gloss.length - 1] === g) return
       gloss.push(g)
       chunkIds.push(chunk)
+      if (preNeg) { gloss.push(preNeg); chunkIds.push(chunk); preNeg = null }
     }
     const push = (g: string) => pushAs(g, nextChunk++)
     /** 숫자 읽기처럼 반드시 붙어 다녀야 하는 글로스들 */
@@ -461,6 +465,10 @@ export class DictSignAgent implements SignAgent {
         continue
       }
       const raw = m[15]
+      if ((raw === '안' || raw === '못') && matches[mi + 1]?.[15] && /^(아니다|못하다)/.test(table[raw]?.[0] ?? '')) {
+        preNeg = table[raw][0]
+        continue
+      }
       // 숫자 뒤의 단위(3일·14시·5층)는 한 글자여도 살린다 — 조사가 붙어도("14시에")
       // 단위 글자 + 조사뿐이면 단위로 본다.
       if (afterNumber && UNIT_GLOSS[raw[0]]) {
@@ -549,6 +557,7 @@ export class DictSignAgent implements SignAgent {
     }
 
     flushNumber()
+    if (preNeg) { gloss.push(preNeg); chunkIds.push(nextChunk++); preNeg = null }
 
     // ── 수어 어순으로 다시 늘어놓는다 ──────────────────────────────
     // 사전 번역은 한국어 어순 그대로 글로스를 늘어놓는다. 그런데 이 말뭉치에서 잰
@@ -562,7 +571,9 @@ export class DictSignAgent implements SignAgent {
       for (let i = 0; i < gloss.length; i++) {
         const id = chunkIds[i]
         const last = chunks[chunks.length - 1]
-        if (last && chunkIds[i - 1] === id) last.glosses.push(gloss[i])
+        // 부정(아니다·못하다)은 바로 앞 말에 붙여 함께 옮긴다. 따로 떠돌면
+        // "사용 하다 아니다"가 "아니다 사용 하다"로 바뀌어 무엇을 부정하는지 흐려진다.
+        if (last && (chunkIds[i - 1] === id || /^(아니다|못하다)/.test(gloss[i]))) last.glosses.push(gloss[i])
         else chunks.push({ glosses: [gloss[i]], bias: 0.5, at: chunks.length })
       }
       for (const c of chunks) {

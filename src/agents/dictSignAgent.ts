@@ -24,7 +24,7 @@ const MIN_STEM = 2
  *  **build_align_dict.py의 STOP_WORDS와 같은 목록이어야 한다.** */
 const STOP_WORDS = new Set([
   '바랍니다', '바라며', '바람니다', '주시기', '주십시오', '있습니다', '있는',
-  '있으니', '있으면', '없습니다', '않도록', '않기', '됩니다', '되도록',
+  '있으니', '있으면', '없습니다', '됩니다', '되도록',
   '합니다', '하시기', '하도록', '인해', '인한', '위해', '위한', '통해',
   '통하여', '따라', '따른', '대한', '대해', '관련', '관한', '해당',
   '등의', '등을', '등이', '및', '또는', '그리고', '기타', '위하여', '인하여',
@@ -38,7 +38,7 @@ const STOP_WORDS = new Set([
   '하기로', '되기로', '함에', '됨에', '이라고', '라고',
   '등으로', '등과', '이내', '도가량', '가량',
   '있으며', '예정이니', '완료되었으며', '기하시기', '되었으며', '하시어',
-  '없이', '않고', '때에는', '기해주시기', '함으로', '됨으로',
+  '없이', '때에는', '기해주시기', '함으로', '됨으로',
   // 시각·날짜를 전용 동작으로 내면서 남는 조사들. 범위는 물결표로 표시하므로
   // 이 말들 자체는 수어로 옮기지 않는다("21시부터" → 밤 시:9시).
   '부터', '까지', '부로', '이후', '이전',
@@ -134,6 +134,8 @@ const DAYPART: readonly string[] = [
 // 동작 사전에 숫자 수어(공~구·십·백·천·만·점)가 있으므로 한국식 수 읽기로 변환한다.
 //   342   → 삼 백 사 십 이       4.0 → 사 점 영
 //   032-… → 공 삼 이 …(자릿수 읽기 — 전화번호는 자리값으로 읽지 않는다)
+// 동작 사전에 전용 동작이 있는 긴급·공공 번호(check_app_glosses가 실존을 확인한다)
+export const EMERGENCY_NUMBERS = new Set(['112', '119', '110', '120', '129', '1339'])
 const DIGIT_GLOSS = ['영', '일', '이', '삼', '사', '오', '육', '칠', '팔', '구']
 const PLACE_GLOSS = ['', '십', '백', '천', '만']
 
@@ -288,11 +290,15 @@ export class DictSignAgent implements SignAgent {
     // 뜻이 사라진다). 그래서 낱말마다 덩어리 번호를 매겨 두고, 덩어리 단위로만 옮긴다.
     const chunkIds: number[] = []
     let nextChunk = 0
+    // 앞에 오는 부정(안·못)은 **뒤 낱말 다음**에 놓는다. 한국어는 "안 먹었어요"지만
+    // 수어는 "먹다 아니다"다. 미뤄 두었다가 다음 낱말을 넣은 직후 같은 덩어리로 붙인다.
+    let preNeg: string | null = null
     const pushAs = (g: string, chunk: number) => {
       // 같은 글로스가 연달아 나오면 한 번만 — 수어에서 반복은 다른 의미가 된다.
       if (gloss[gloss.length - 1] === g) return
       gloss.push(g)
       chunkIds.push(chunk)
+      if (preNeg) { gloss.push(preNeg); chunkIds.push(chunk); preNeg = null }
     }
     const push = (g: string) => pushAs(g, nextChunk++)
     /** 숫자 읽기처럼 반드시 붙어 다녀야 하는 글로스들 */
@@ -442,11 +448,27 @@ export class DictSignAgent implements SignAgent {
         continue
       }
       if (m[14]) {
+        // **긴급·공공 번호는 수가 아니라 이름이다**(2026-11-30 실측). "119에 신고하세요"가
+        // `백 십 구`로 나가고 있었다 — 농인에게 '백십구'는 전화번호로 읽히지 않는다.
+        // 동작 사전에 `119`·`112` 같은 전용 동작이 있으니 그것으로 낸다. 다만
+        // "확진자 112명"의 112는 수다 — 앞뒤가 전화·신고 맥락일 때만 번호로 본다.
+        const next = matches[mi + 1]?.[15] ?? ''
+        const prev = matches[mi - 1]?.[15] ?? ''
+        const callCtx = /^(에|으로|로|번|에서|에게|신고|전화|연락)/.test(next) || /(신고|전화|연락|긴급)/.test(prev)
+        if (EMERGENCY_NUMBERS.has(m[14]) && callCtx) {
+          pushGroup([m[14]])
+          afterNumber = false
+          continue
+        }
         pushGroup(numberGlosses(m[14]))
         afterNumber = true
         continue
       }
       const raw = m[15]
+      if ((raw === '안' || raw === '못') && matches[mi + 1]?.[15] && /^(아니다|못하다)/.test(table[raw]?.[0] ?? '')) {
+        preNeg = table[raw][0]
+        continue
+      }
       // 숫자 뒤의 단위(3일·14시·5층)는 한 글자여도 살린다 — 조사가 붙어도("14시에")
       // 단위 글자 + 조사뿐이면 단위로 본다.
       if (afterNumber && UNIT_GLOSS[raw[0]]) {
@@ -463,6 +485,10 @@ export class DictSignAgent implements SignAgent {
         // 한 글자 낱말도 사전에 있으면 살린다 — 밥·물·손·돈처럼 생활에서 가장 자주
         // 쓰는 말이 하필 한 글자다. 사전에는 사람이 확인한 낱말만 1글자 키로
         // 들어 있어(ONE_CHAR_NOUNS), 지문자 자모가 끌려 나오지 않는다.
+        // 숫자 뒤가 아닌 홀로 쓴 `시`는 시각이 아니라 '~할 때'다 — "화재 시 119로"가
+        // 시각 단위 `시`로 나가고 있었다(2026-11-30 실측). 숫자 뒤의 `시`는 위 단위
+        // 분기에서 이미 처리되므로 여기까지 오는 `시`는 '때'로 본다.
+        if (raw === '시' && table['때']?.length) { push(table['때'][0]); continue }
         const single = table[raw]
         if (single?.length) push(single[0])
         continue
@@ -531,6 +557,7 @@ export class DictSignAgent implements SignAgent {
     }
 
     flushNumber()
+    if (preNeg) { gloss.push(preNeg); chunkIds.push(nextChunk++); preNeg = null }
 
     // ── 수어 어순으로 다시 늘어놓는다 ──────────────────────────────
     // 사전 번역은 한국어 어순 그대로 글로스를 늘어놓는다. 그런데 이 말뭉치에서 잰
@@ -544,7 +571,9 @@ export class DictSignAgent implements SignAgent {
       for (let i = 0; i < gloss.length; i++) {
         const id = chunkIds[i]
         const last = chunks[chunks.length - 1]
-        if (last && chunkIds[i - 1] === id) last.glosses.push(gloss[i])
+        // 부정(아니다·못하다)은 바로 앞 말에 붙여 함께 옮긴다. 따로 떠돌면
+        // "사용 하다 아니다"가 "아니다 사용 하다"로 바뀌어 무엇을 부정하는지 흐려진다.
+        if (last && (chunkIds[i - 1] === id || /^(아니다|못하다)/.test(gloss[i]))) last.glosses.push(gloss[i])
         else chunks.push({ glosses: [gloss[i]], bias: 0.5, at: chunks.length })
       }
       for (const c of chunks) {
